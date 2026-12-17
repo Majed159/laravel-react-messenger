@@ -6,6 +6,7 @@ namespace App\Models;
 use Database\Factories\UserFactory;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Attributes\Hidden;
+use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Foundation\Auth\User as Authenticatable;
 use Illuminate\Notifications\Notifiable;
@@ -34,19 +35,46 @@ class User extends Authenticatable
     {
         return $this->belongsToMany(Group::class, 'group_user', 'user_id', 'group_id');
     }
-    public static function getUsersExceptUser(user $exceptUser): array
+
+    public static function getUsersExceptUser(user $user): Collection
     {
-            $userId = $exceptUser->id;
-            $query = User::select(['users.*',"messages.message as last_message" ,'messages.create_at as last_message_date'])
-            ->where('users.id','!=',$userId)
-                ->when(!$exceptUser->is_admin,function ($query){
-                    $query->whereNull('users.blocked_at');
-                })
-                ->leftJoin('conversations',function ($join ) use ($userId){
+        $userId = $user->id;
+        $query = User::select(['users.*', 'messages.message as last_message', 'messages.created_at as last_message_date'])
+            ->where('users.id', '!=', $userId)
+            ->when(! $user->is_admin, function ($query) {
+                $query->whereNull('users.blocked_at');
+            })
+            ->leftJoin('conversations', function ($join) use ($userId) {
+                $join->on('conversations.user_id1', '=', 'users.id')
+                    ->where('conversations.user_id2', '=', $userId)
+                    ->orWhere(function ($query) use ($userId) {
+                        $query->on('conversations.user_id2', '=', 'users.id')
+                            ->where('conversations.user_id1', '=', $userId);
+                    });
 
-                })
-            ;
+            })
+            ->leftJoin('messages', 'messages.id', '=', 'conversations.last_message_id')
+            ->orderByRaw('IFNULL(users.blocked_at,1)')
+            ->orderByDesc('messages.created_at')
+            ->orderBy('users.name');
 
+        return $query->get();
     }
 
+    public function toConversationArray()
+    {
+        return [
+            'id' => $this->id,
+            'name' => $this->name,
+            'is_group' => false,
+            'is_user' => true,
+            'is_admin' => (bool) $this->is_admin,
+            'created_at' => $this->created_at,
+            'updated_at' => $this->updated_at,
+            'blocked_at' => $this->blocked_at,
+            'last_message' => $this->last_message,
+            'last_message_date' => $this->last_message_date,
+
+        ];
+    }
 }
